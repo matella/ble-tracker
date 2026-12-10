@@ -1,14 +1,21 @@
 import 'dart:async';
 
 import '../../domain/interfaces.dart';
+import '../../domain/permission_recoverable.dart';
 import '../../domain/scanner_state_machine.dart';
 import '../../domain/types.dart';
 import 'bluez_api.dart';
 
-class BlueZScanner implements BleScanner {
+class BlueZScanner implements BleScanner, PermissionRecoverable {
   BlueZScanner(this._api) {
-    _adapterSub = _api.adapterOn().listen(_onAdapterChanged);
-    _resultsSub = _api.scanResults().listen(_observations.add);
+    _adapterSub = _api.adapterOn().listen(
+      _onAdapterChanged,
+      onError: _ignoreError,
+    );
+    _resultsSub = _api.scanResults().listen(
+      _onObservation,
+      onError: _ignoreError,
+    );
   }
 
   final BlueZApi _api;
@@ -17,18 +24,22 @@ class BlueZScanner implements BleScanner {
   final _statuses = StreamController<ScannerStatus>.broadcast();
   late final StreamSubscription<bool> _adapterSub;
   late final StreamSubscription<ScanObservation> _resultsSub;
+  bool _adapterAvailable = true;
   bool _disposed = false;
 
-  // Serializes every state-mutating operation (start/stop/adapter
-  // changes/permission revocation) so exactly one runs at a time and each
-  // re-derives legality from fresh status once it's actually its turn. This
-  // prevents overlapping async calls from racing past a status check that's
-  // gone stale by the time their await resolves.
+  void _ignoreError(Object error, StackTrace stackTrace) {}
+
+  void _onObservation(ScanObservation obs) {
+    if (!_disposed && _machine.status == ScannerStatus.scanning) {
+      _observations.add(obs);
+    }
+  }
+
   Future<void> _serial = Future<void>.value();
 
   /// Serializes state-mutating operations. INVARIANT: a queued op must never
   /// call (and await) another _enqueue-wrapped method — that deadlocks the
-  /// queue. Apply events inline instead (see start()'s permission handling).
+  /// queue. Apply events inline instead.
   Future<void> _enqueue(Future<void> Function() op) {
     final next = _serial.then((_) => op());
     _serial = next.then((_) {}, onError: (Object _) {});
@@ -42,12 +53,48 @@ class BlueZScanner implements BleScanner {
     }
   }
 
+  void _enterUnavailableFromIdle() {
+    _machine.apply(ScannerEvent.start);
+    _apply(ScannerEvent.adapterOff);
+  }
+
+  Future<void> _startFromIdle() async {
+    if (!_adapterAvailable) {
+      _enterUnavailableFromIdle();
+      return;
+    }
+    try {
+      await _api.startDiscovery();
+    } on BlueZPermissionDenied {
+      _apply(ScannerEvent.permissionRevoked);
+      return;
+    } on BlueZAdapterOff {
+      _adapterAvailable = false;
+      _enterUnavailableFromIdle();
+      return;
+    }
+    _apply(ScannerEvent.start);
+  }
+
   Future<void> _onAdapterChanged(bool on) => _enqueue(() async {
+    _adapterAvailable = on;
     if (!on && _machine.status == ScannerStatus.scanning) {
-      await _api.stopDiscovery();
+      try {
+        await _api.stopDiscovery();
+      } on Object catch (_) {}
       _apply(ScannerEvent.adapterOff);
     } else if (on && _machine.status == ScannerStatus.unavailable) {
-      await _api.startDiscovery();
+      try {
+        await _api.startDiscovery();
+      } on BlueZPermissionDenied {
+        _apply(ScannerEvent.permissionRevoked);
+        return;
+      } on BlueZAdapterOff {
+        _adapterAvailable = false;
+        return;
+      } on Object {
+        return;
+      }
       _apply(ScannerEvent.adapterOn); // §5.4 auto-resume
     }
   });
@@ -62,26 +109,64 @@ class BlueZScanner implements BleScanner {
   }
 
   @override
+  Future<void> retryPermission(ScanProfile profile) => _enqueue(() async {
+    if (_machine.status != ScannerStatus.unauthorized) return;
+    _apply(ScannerEvent.permissionGranted);
+    await _startFromIdle();
+  });
+
+  @override
   Stream<ScanObservation> observe() => _observations.stream;
 
   @override
-  Stream<ScannerStatus> status() async* {
-    yield _machine.status;
-    yield* _statuses.stream;
+  Stream<ScannerStatus> status() {
+    late final StreamController<ScannerStatus> out;
+    StreamSubscription<ScannerStatus>? sub;
+    out = StreamController<ScannerStatus>(
+      sync: true,
+      onListen: () {
+        final initial = _machine.status;
+        var forwarded = false;
+        if (_disposed) {
+          scheduleMicrotask(() {
+            if (!out.isClosed) {
+              out.add(initial);
+              unawaited(out.close());
+            }
+          });
+          return;
+        }
+        sub = _statuses.stream.listen((s) {
+          forwarded = true;
+          out.add(s);
+        }, onDone: out.close);
+        scheduleMicrotask(() {
+          if (!forwarded && !out.isClosed) {
+            out.add(initial);
+          }
+        });
+      },
+      onCancel: () async {
+        await sub?.cancel();
+        await out.close();
+      },
+    );
+    return out.stream;
   }
 
   @override
   Future<void> start(ScanProfile profile) => _enqueue(() async {
     if (_machine.status != ScannerStatus.idle) return;
-    await _api.startDiscovery();
-    _apply(ScannerEvent.start);
+    await _startFromIdle();
   });
 
   @override
   Future<void> stop() => _enqueue(() async {
     switch (_machine.status) {
       case ScannerStatus.scanning:
-        await _api.stopDiscovery();
+        try {
+          await _api.stopDiscovery();
+        } on Object catch (_) {}
         _apply(ScannerEvent.stop);
       case ScannerStatus.unavailable:
         // BlueZ already stopped by adapter-off.

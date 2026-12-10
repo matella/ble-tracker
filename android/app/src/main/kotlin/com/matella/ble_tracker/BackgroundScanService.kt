@@ -39,11 +39,17 @@ class BackgroundScanService : Service() {
             .setOngoing(true)
             .build()
         // Minimum SDK is 31, so the typed overload is always available.
-        startForeground(
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-        )
+        // Guard against SecurityException on Android 14+ if BLE permission was
+        // revoked between startForegroundService() and onStartCommand().
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } catch (_: SecurityException) {
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 

@@ -6,6 +6,7 @@ import 'package:ble_tracker/domain/types.dart';
 import 'package:ble_tracker/platform/default_platform_capabilities.dart';
 import 'package:ble_tracker/platform/fake_ble_scanner.dart';
 import 'package:ble_tracker/state/providers.dart';
+import 'package:ble_tracker/ui/device_detail_sheet.dart';
 import 'package:ble_tracker/ui/device_list_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,11 +76,19 @@ RegisteredDevice dev(String id, {bool tracking = true}) => RegisteredDevice(
 /// Tier C fake that also exposes [ManualPairing], mirroring how
 /// WebBluetoothScanner implements both interfaces in production.
 class _PairableFakeScanner extends FakeBleScanner implements ManualPairing {
+  _PairableFakeScanner({this.supported = true, this.nextPaired});
+
+  final bool supported;
+  PairedDevice? nextPaired;
   int pairCalls = 0;
 
   @override
-  Future<void> pairNewDevice() async {
+  bool get isSupported => supported;
+
+  @override
+  Future<PairedDevice?> pairNewDevice() async {
     pairCalls++;
+    return nextPaired;
   }
 }
 
@@ -157,14 +166,16 @@ void main() {
     expect(find.byKey(const Key('manual-pair-button')), findsOneWidget);
   });
 
-  testWidgets('Tier C manual pair button invokes ManualPairing.pairNewDevice', (
-    tester,
-  ) async {
-    final scanner = _PairableFakeScanner();
+  testWidgets('Tier C manual pair invokes chooser and registers paired device',
+      (tester) async {
+    final registry = RecordingRegistry([]);
+    final scanner = _PairableFakeScanner(
+      nextPaired: const PairedDevice(id: 'web-1', name: 'Web Buds'),
+    );
     await tester.pumpWidget(
       app(
         overridesWith(
-          registry: RecordingRegistry([]),
+          registry: registry,
           scanner: scanner,
           tier: CapabilityTier.tierC,
         ),
@@ -174,25 +185,103 @@ void main() {
     await tester.tap(find.byKey(const Key('manual-pair-button')));
     await tester.pump();
     expect(scanner.pairCalls, 1);
+    expect(
+      registry.calls,
+      contains((
+        'register',
+        const RegisteredDevice(
+          id: 'web-1',
+          name: 'Web Buds',
+          type: DeviceType.other,
+        ),
+      )),
+    );
   });
 
-  testWidgets('status banner surfaces unavailable and unauthorized states', (
-    tester,
-  ) async {
-    final scanner = FakeBleScanner();
+  testWidgets(
+    'Tier C unsupported browser shows unsupported banner and hides pair button',
+    (tester) async {
+      final scanner = _PairableFakeScanner(supported: false);
+      await tester.pumpWidget(
+        app(
+          overridesWith(
+            registry: RecordingRegistry([]),
+            scanner: scanner,
+            tier: CapabilityTier.tierC,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const Key('unsupported-browser-banner')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('manual-pair-button')), findsNothing);
+    },
+  );
+
+  testWidgets('tapping device opens detail sheet for rename, type, and remove',
+      (tester) async {
+    final registry = RecordingRegistry([dev('a')]);
     await tester.pumpWidget(
-      app(overridesWith(registry: RecordingRegistry([]), scanner: scanner)),
+      app(overridesWith(registry: registry, scanner: FakeBleScanner())),
     );
     await tester.pump();
-    await scanner.start(ScanProfile.balanced);
-    scanner.setAdapterOff();
+
+    await tester.tap(find.text('Device a'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DeviceDetailSheet), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('device-type-headphones')));
     await tester.pump();
-    expect(find.textContaining('Bluetooth is off'), findsOneWidget);
-    scanner.setAdapterOn();
-    await tester.pump();
-    expect(find.textContaining('Bluetooth is off'), findsNothing);
-    scanner.revokePermission();
-    await tester.pump();
-    expect(find.textContaining('permission'), findsOneWidget);
+    expect(
+      registry.calls,
+      contains(('register', dev('a').copyWith(type: DeviceType.headphones))),
+    );
+
+    await tester.tap(find.byKey(const Key('rename-device-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('rename-device-field')),
+      'My Tag',
+    );
+    await tester.tap(find.byKey(const Key('rename-device-save')));
+    await tester.pumpAndSettle();
+    expect(registry.calls, contains(('rename', ('a', 'My Tag'))));
+
+    await tester.tap(find.byKey(const Key('remove-device-button')));
+    await tester.pumpAndSettle();
+    expect(registry.calls, contains(('remove', 'a')));
   });
+
+  testWidgets(
+    'status banner surfaces unavailable, unauthorized, and Retry recovery',
+    (tester) async {
+      final scanner = FakeBleScanner();
+      await tester.pumpWidget(
+        app(overridesWith(registry: RecordingRegistry([]), scanner: scanner)),
+      );
+      await tester.pump();
+      await scanner.start(ScanProfile.balanced);
+      scanner.setAdapterOff();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Bluetooth is off'), findsOneWidget);
+      scanner.setAdapterOn();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Bluetooth is off'), findsNothing);
+      scanner.revokePermission();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('permission'), findsOneWidget);
+      expect(find.byKey(const Key('retry-permission-button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('retry-permission-button')));
+      await tester.pump();
+      await tester.pump();
+      expect(scanner.currentStatus, ScannerStatus.scanning);
+      expect(find.textContaining('permission'), findsNothing);
+    },
+  );
 }

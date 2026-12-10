@@ -216,6 +216,42 @@ void main() {
       expect(emitted.last['a']!.estimate!.meters, closeTo(2.15, 0.01));
     },
   );
+
+  test('rawRssi tracks live observations and clears on stale/toggle-off',
+      () async {
+    registry.add([dev('a')]);
+    await pump();
+    observations.add(obs('a', t0, rssi: -64));
+    await pump();
+    expect(emitted.last['a']!.rawRssi, -64);
+
+    ticks.add(t0.add(const Duration(seconds: 10)));
+    await pump();
+    expect(emitted.last['a']!.rawRssi, isNull);
+
+    observations.add(obs('a', t0.add(const Duration(seconds: 12)), rssi: -55));
+    await pump();
+    expect(emitted.last['a']!.rawRssi, -55);
+
+    registry.add([dev('a', tracking: false)]);
+    await pump();
+    expect(emitted.last['a']!.rawRssi, isNull);
+  });
+
+  test('out-of-order observations older than lastSeen are ignored', () async {
+    registry.add([dev('a')]);
+    await pump();
+    final t1 = t0.add(const Duration(seconds: 5));
+    observations.add(obs('a', t1, rssi: -59));
+    await pump();
+    final countAfterFresh = emitted.length;
+
+    observations.add(obs('a', t0, rssi: -80));
+    await pump();
+    expect(emitted.length, countAfterFresh);
+    expect(emitted.last['a']!.lastSeen, t1);
+    expect(emitted.last['a']!.rawRssi, -59);
+  });
 }
 
 class _SpySmoother implements RssiSmoother {

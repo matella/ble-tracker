@@ -38,7 +38,13 @@ void main() {
     await tester.tap(find.text('Devices'));
     await tester.pump(); // rebuild on tab switch
     await tester.pump(); // flush stop().then(start(...))
-    expect(scanner.profiles.last, ScanProfile.balanced);
+    expect(scanner.profiles, [ScanProfile.lowLatency, ScanProfile.balanced]);
+
+    // Switching between two balanced tabs must not redundantly restart scan.
+    await tester.tap(find.text('Discover'));
+    await tester.pump();
+    await tester.pump();
+    expect(scanner.profiles, [ScanProfile.lowLatency, ScanProfile.balanced]);
   });
 
   testWidgets(

@@ -34,5 +34,9 @@ Future<BleScanner> _blueZScanner() async {
   // Must await here, before constructing the scanner, or the constructor
   // throws on an empty adapter list.
   await client.connect();
+  if (client.adapters.isEmpty) {
+    await client.close();
+    throw StateError('No Bluetooth adapter found');
+  }
   return BlueZScanner(BlueZApiImpl(client));
 }

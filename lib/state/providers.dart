@@ -8,6 +8,7 @@ import '../domain/kalman_rssi_smoother.dart';
 import '../domain/key_value_store.dart';
 import '../domain/log_distance_estimator.dart';
 import '../domain/manual_pairing.dart';
+import '../domain/permission_recoverable.dart';
 import '../domain/settings.dart';
 import '../domain/types.dart';
 import 'device_state_composer.dart';
@@ -80,6 +81,22 @@ ManualPairing? manualPairing(Ref ref) {
   return scanner is ManualPairing ? scanner as ManualPairing : null;
 }
 
+/// Optional permission-recovery entry point (NFR-6 / §5.4) so the status
+/// banner can re-attempt scanning after the user grants BLE permissions.
+@Riverpod(keepAlive: true)
+PermissionRecoverable? permissionRecoverable(Ref ref) {
+  final scanner = ref.watch(bleScannerProvider);
+  return scanner is PermissionRecoverable
+      ? scanner as PermissionRecoverable
+      : null;
+}
+
+/// Whether the running platform/browser supports Bluetooth (false on
+/// unsupported Tier C browsers such as Safari, spec §2 / §7.4).
+@Riverpod(keepAlive: true)
+bool isBluetoothSupported(Ref ref) =>
+    ref.watch(manualPairingProvider)?.isSupported ?? true;
+
 @Riverpod(keepAlive: true)
 DeviceRegistry deviceRegistry(Ref ref) =>
     throw UnimplementedError('override with a persistent registry in main()');
@@ -128,16 +145,6 @@ Stream<Map<String, TrackedDeviceState>> deviceStates(Ref ref) {
   );
   ref.onDispose(composer.dispose);
   return composer.states;
-}
-
-/// FR-17: raw RSSI per device, for the device detail sheet.
-@Riverpod(keepAlive: true)
-Stream<Map<String, double>> latestRssi(Ref ref) async* {
-  final latest = <String, double>{};
-  await for (final obs in ref.watch(bleScannerProvider).observe()) {
-    latest[obs.deviceId] = obs.rssi;
-    yield Map.of(latest);
-  }
 }
 
 /// FR-1: raw scan observations for the discovery screen (manual "track this

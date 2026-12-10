@@ -50,9 +50,14 @@ void main() {
     expect(e.band, ProximityBand.near); // 1.0 >= immediateMax(1.0) → near
   });
 
-  test('missing TxPower falls back to config default', () {
-    final config = ProximityConfig(defaultTxPower: -63);
+  test('missing TxPower falls back to per-device-type or config default', () {
+    final config = ProximityConfig(
+      defaultTxPower: -63,
+      txPowerByDeviceType: const {DeviceType.headphones: -65},
+    );
     expect(resolveTxPower(null, config), -63);
-    expect(resolveTxPower(-50, config), -50);
+    expect(resolveTxPower(null, config, deviceType: DeviceType.headphones), -65);
+    expect(resolveTxPower(null, config, deviceType: DeviceType.tag), -63);
+    expect(resolveTxPower(-50, config, deviceType: DeviceType.headphones), -50);
   });
 }

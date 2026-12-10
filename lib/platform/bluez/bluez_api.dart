@@ -9,7 +9,13 @@ abstract interface class BlueZApi {
   /// Raw advertisement results already mapped to ScanObservation.
   Stream<ScanObservation> scanResults();
 
+  /// Throws [BlueZPermissionDenied] on D-Bus policy denial, or
+  /// [BlueZAdapterOff] if the adapter is not powered on.
   Future<void> startDiscovery();
 
   Future<void> stopDiscovery();
 }
+
+class BlueZPermissionDenied implements Exception {}
+
+class BlueZAdapterOff implements Exception {}

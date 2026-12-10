@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:ble_tracker/domain/interfaces.dart';
+import 'package:ble_tracker/domain/manual_pairing.dart';
+import 'package:ble_tracker/domain/permission_recoverable.dart';
 import 'package:ble_tracker/domain/types.dart';
 import 'package:ble_tracker/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,4 +86,32 @@ void main() {
     expect(() => container.read(tickerProvider), throwsA(anything));
     expect(() => container.read(settingsStoreProvider), throwsA(anything));
   });
+
+  test('permissionRecoverable and isBluetoothSupported reflect scanner', () {
+    final plain = ProviderContainer(
+      overrides: [bleScannerProvider.overrideWithValue(_FakeScanner())],
+    );
+    addTearDown(plain.dispose);
+    expect(plain.read(permissionRecoverableProvider), isNull);
+    expect(plain.read(isBluetoothSupportedProvider), isTrue);
+
+    final capable = _CapableScanner(isSupported: false);
+    final withCapable = ProviderContainer(
+      overrides: [bleScannerProvider.overrideWithValue(capable)],
+    );
+    addTearDown(withCapable.dispose);
+    expect(withCapable.read(permissionRecoverableProvider), same(capable));
+    expect(withCapable.read(isBluetoothSupportedProvider), isFalse);
+  });
+}
+
+class _CapableScanner extends _FakeScanner
+    implements ManualPairing, PermissionRecoverable {
+  _CapableScanner({this.isSupported = true});
+  @override
+  final bool isSupported;
+  @override
+  Future<PairedDevice?> pairNewDevice() async => null;
+  @override
+  Future<void> retryPermission(ScanProfile profile) async {}
 }

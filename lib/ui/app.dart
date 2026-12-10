@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,11 +23,13 @@ class BleTrackerApp extends ConsumerStatefulWidget {
 
 class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
   int _tab = 0;
+  int _switchGen = 0;
   // FR-19 Tier C: scanning stops entirely while the browser tab is hidden.
   // On web, AppLifecycleState.hidden is the "tab no longer visible" signal.
   late final AppLifecycleListener _lifecycle;
   bool _pausedByVisibility = false;
   bool _hiddenSinceShown = false;
+  bool _backgroundHostActive = false;
 
   static const _profiles = [
     ScanProfile.lowLatency, // radar (NFR-4)
@@ -38,7 +42,13 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
     super.initState();
     _lifecycle = AppLifecycleListener(onHide: _onHidden, onShow: _onShown);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(bleScannerProvider).start(_profiles[_tab]);
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(bleScannerProvider)
+            .start(_profiles[_tab])
+            .catchError((Object e) => debugPrint('initial scan start: $e')),
+      );
     });
   }
 
@@ -68,9 +78,11 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
     final ids = background
         ? (ref.read(deviceStatesProvider).value?.keys.toSet() ?? <String>{})
         : <String>{};
-    (scanner as RemoteIdFilterable)
-        .setRemoteIdFilter(ids)
-        .catchError((Object e) => debugPrint('remote-id filter: $e'));
+    unawaited(
+      (scanner as RemoteIdFilterable)
+          .setRemoteIdFilter(ids)
+          .catchError((Object e) => debugPrint('remote-id filter: $e')),
+    );
   }
 
   void _onHidden() {
@@ -83,10 +95,12 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
       return;
     }
     _pausedByVisibility = true;
-    ref
-        .read(bleScannerProvider)
-        .stop()
-        .catchError((Object e) => debugPrint('visibility stop failed: $e'));
+    unawaited(
+      ref
+          .read(bleScannerProvider)
+          .stop()
+          .catchError((Object e) => debugPrint('visibility stop failed: $e')),
+    );
   }
 
   void _onShown() {
@@ -100,26 +114,41 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
     }
     if (!_pausedByVisibility) return;
     _pausedByVisibility = false;
-    ref
-        .read(bleScannerProvider)
-        .start(_profiles[_tab])
-        .catchError((Object e) => debugPrint('visibility start failed: $e'));
+    unawaited(
+      ref
+          .read(bleScannerProvider)
+          .start(_profiles[_tab])
+          .catchError((Object e) => debugPrint('visibility start failed: $e')),
+    );
   }
 
   void _selectTab(int i) {
+    if (i == _tab) return;
+    final previousProfile = _profiles[_tab];
+    final nextProfile = _profiles[i];
     setState(() => _tab = i);
+
+    // Avoid tearing down an active scan when the target tab uses the same
+    // scan profile (e.g. Devices ↔ Discover, both balanced).
+    if (previousProfile == nextProfile) return;
+
     // Only cycle the scanner when it's in a state where stop()+start()
     // means something (scanning with the old profile, or idle before the
     // first scan starts). Doing this unconditionally while unavailable or
-    // unauthorized would fight the recoverable-state banner: stop() is a
-    // no-op there and start() can throw/queue a transition that has
-    // nothing to do with the tab switch. The tab UI still switches either
-    // way — only the scan lifecycle is guarded.
+    // unauthorized would fight the recoverable-state banner.
     final status = ref.read(scannerStatusProvider).value;
     if (status == ScannerStatus.scanning || status == ScannerStatus.idle) {
+      final gen = ++_switchGen;
       final scanner = ref.read(bleScannerProvider);
-      scanner.stop().then((_) => scanner.start(_profiles[i])).catchError(
-          (Object e) => debugPrint('scan restart failed: $e'));
+      unawaited(
+        scanner
+            .stop()
+            .then((_) async {
+              if (!mounted || gen != _switchGen) return;
+              await scanner.start(nextProfile);
+            })
+            .catchError((Object e) => debugPrint('scan restart failed: $e')),
+      );
     }
   }
 
@@ -136,10 +165,14 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
         return;
       }
       final scanning = next.value == ScannerStatus.scanning;
-      ref
-          .read(backgroundScanHostProvider)
-          .setActive(scanning)
-          .catchError((Object e) => debugPrint('background scan: $e'));
+      if (scanning == _backgroundHostActive) return;
+      _backgroundHostActive = scanning;
+      unawaited(
+        ref
+            .read(backgroundScanHostProvider)
+            .setActive(scanning)
+            .catchError((Object e) => debugPrint('background scan: $e')),
+      );
     });
     return MaterialApp(
       title: 'BLE Tracker',
@@ -147,7 +180,12 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
       home: Scaffold(
         body: IndexedStack(
           index: _tab,
-          children: const [RadarScreen(), DeviceListScreen(), DiscoveryScreen()],
+          children: [
+            // Pause RadarScreen's 60 fps sweep ticker while on other tabs.
+            TickerMode(enabled: _tab == 0, child: const RadarScreen()),
+            const DeviceListScreen(),
+            const DiscoveryScreen(),
+          ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _tab,
@@ -155,7 +193,9 @@ class _BleTrackerAppState extends ConsumerState<BleTrackerApp> {
           destinations: const [
             NavigationDestination(icon: Icon(Icons.radar), label: 'Radar'),
             NavigationDestination(
-                icon: Icon(Icons.devices), label: 'Devices'),
+              icon: Icon(Icons.devices),
+              label: 'Devices',
+            ),
             NavigationDestination(icon: Icon(Icons.search), label: 'Discover'),
           ],
         ),

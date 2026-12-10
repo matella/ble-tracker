@@ -29,8 +29,9 @@ class RadarScreenState extends ConsumerState<RadarScreen>
   void initState() {
     super.initState();
     _sweep = AnimationController(
-        vsync: this, duration: const Duration(seconds: 4))
-      ..repeat(); // FR-16; Flutter degrades frame rate gracefully under load
+      vsync: this,
+      duration: const Duration(seconds: 4),
+    )..repeat(); // FR-16; Flutter degrades frame rate gracefully under load
   }
 
   @override
@@ -44,65 +45,86 @@ class RadarScreenState extends ConsumerState<RadarScreen>
     final states = ref.watch(deviceStatesProvider).value ?? {};
     final layout = ref.watch(radarLayoutProvider);
     final config = ref.watch(proximityConfigProvider);
-    // Keep the raw-RSSI stream subscribed from screen mount (not just when
-    // the detail sheet opens) so it isn't missing observations emitted
-    // before a tap — bleScannerProvider.observe() is a broadcast stream
-    // with no replay for late subscribers.
-    ref.watch(latestRssiProvider);
 
     // FR-13: rings map to band boundaries under the log mapping.
     final ringRadii = [
-      layout.radiusFor(DistanceEstimate(
-          meters: config.immediateMaxMeters,
-          band: ProximityBand.immediate)),
-      layout.radiusFor(DistanceEstimate(
-          meters: config.nearMaxMeters, band: ProximityBand.near)),
       layout.radiusFor(
-          DistanceEstimate(meters: config.midMaxMeters, band: ProximityBand.mid)),
+        DistanceEstimate(
+          meters: config.immediateMaxMeters,
+          band: ProximityBand.immediate,
+        ),
+      ),
+      layout.radiusFor(
+        DistanceEstimate(
+          meters: config.nearMaxMeters,
+          band: ProximityBand.near,
+        ),
+      ),
+      layout.radiusFor(
+        DistanceEstimate(meters: config.midMaxMeters, band: ProximityBand.mid),
+      ),
       1.0,
+    ];
+    final ringLabels = [
+      '${config.immediateMaxMeters} m',
+      '${config.nearMaxMeters.toStringAsFixed(0)} m',
+      '${config.midMaxMeters.toStringAsFixed(0)} m',
+      'far',
     ];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Radar')),
       body: Column(
         children: [
-          const ScannerStatusBanner(),
+          const ScannerStatusBanner(retryProfile: ScanProfile.lowLatency),
           Expanded(
             child: Center(
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: AnimatedBuilder(
-                  animation: _sweep,
-                  builder: (context, _) {
-                    // Assigns fields from inside the builder on purpose: this
-                    // closure runs once per sweep frame, and the tap handler
-                    // reads `currentBlips` to hit-test against exactly the
-                    // blips that were last painted (and their fade radii).
-                    currentBlips = radarBlipsFrom(
-                      states,
-                      DateTime.now(),
-                      layout,
-                      config,
-                      lastKnownRadius: _lastKnownRadius,
-                    );
-                    _lastKnownRadius = {
-                      for (final b in currentBlips) b.deviceId: b.radius,
-                    };
-                    return GestureDetector(
-                      key: const Key('radar-canvas'),
-                      onTapUp: (details) => _onTap(context, details),
-                      child: CustomPaint(
-                        painter: RadarPainter(
-                          blips: currentBlips,
-                          sweepAngle: sweepAngle,
-                          ringRadii: ringRadii,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: AnimatedBuilder(
+                    animation: _sweep,
+                    builder: (context, _) {
+                      // Assigns fields from inside the builder on purpose: this
+                      // closure runs once per sweep frame, and the tap handler
+                      // reads `currentBlips` to hit-test against exactly the
+                      // blips that were last painted (and their fade radii).
+                      currentBlips = radarBlipsFrom(
+                        states,
+                        DateTime.now(),
+                        layout,
+                        config,
+                        lastKnownRadius: _lastKnownRadius,
+                      );
+                      _lastKnownRadius = {
+                        for (final b in currentBlips) b.deviceId: b.radius,
+                      };
+                      return GestureDetector(
+                        key: const Key('radar-canvas'),
+                        onTapUp: (details) => _onTap(context, details),
+                        child: CustomPaint(
+                          painter: RadarPainter(
+                            blips: currentBlips,
+                            sweepAngle: sweepAngle,
+                            ringRadii: ringRadii,
+                            ringLabels: ringLabels,
+                          ),
+                          child: const SizedBox.expand(),
                         ),
-                        child: const SizedBox.expand(),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
+            ),
+          ),
+          // FR-15: angle carries no directional meaning in v1.
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Distance rings only — angles do not indicate direction.',
+              style: TextStyle(fontSize: 12, color: Colors.white54),
             ),
           ),
         ],
@@ -123,6 +145,7 @@ class RadarScreenState extends ConsumerState<RadarScreen>
     if (id != null) {
       showModalBottomSheet<void>(
         context: context,
+        isScrollControlled: true,
         builder: (_) => DeviceDetailSheet(deviceId: id),
       );
     }

@@ -105,6 +105,37 @@ void main() {
     expect(ambient.hasListener, isFalse);
     expect(inner.statusCtrl.hasListener, isFalse);
   });
+
+  test('ambient mode skips restart when requested profile is already balanced',
+      () async {
+    final inner = _ProfileRecordingScanner();
+    final ambient = StreamController<bool>.broadcast();
+    final scanner = WearScanner(inner: inner, isAmbient: ambient.stream);
+
+    await scanner.start(ScanProfile.balanced);
+    ambient.add(true);
+    ambient.add(false);
+    await pumpEventQueue();
+
+    expect(inner.stops, 0);
+    expect(inner.profiles, [ScanProfile.balanced]);
+    scanner.dispose();
+  });
+
+  test('retryPermission delegates with effective profile', () async {
+    final inner = FakeBleScanner();
+    final ambient = StreamController<bool>.broadcast();
+    final scanner = WearScanner(inner: inner, isAmbient: ambient.stream);
+
+    await scanner.start(ScanProfile.lowLatency);
+    inner.revokePermission();
+    await pumpEventQueue();
+    await scanner.retryPermission(ScanProfile.lowLatency);
+    await pumpEventQueue();
+    expect(inner.currentStatus, ScannerStatus.scanning);
+    expect(inner.startedProfiles.last, ScanProfile.lowLatency);
+    scanner.dispose();
+  });
 }
 
 class _ProfileRecordingScanner implements BleScanner {

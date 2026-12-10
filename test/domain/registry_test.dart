@@ -266,6 +266,25 @@ void main() {
       expect(list.single.calibratedRssiAt1m, isNull);
     },
   );
+
+  test('cancelling watchAll while initial load is pending does not throw',
+      () async {
+    final store1 = _SequencedReadStore();
+    final r1 = PersistentDeviceRegistry(store1);
+    final sub1 = r1.watchAll().listen((_) {});
+    await pumpEventQueue();
+    await sub1.cancel();
+    store1.pending[0].complete(null);
+    await pumpEventQueue();
+
+    final store2 = _SequencedReadStore();
+    final r2 = PersistentDeviceRegistry(store2);
+    final sub2 = r2.watchAll().listen((_) {});
+    await pumpEventQueue();
+    await sub2.cancel();
+    store2.pending[0].completeError(StateError('boom'));
+    await pumpEventQueue();
+  });
 }
 
 /// Write blocks until [release] is called; the first write can be made to fail.

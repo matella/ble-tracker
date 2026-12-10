@@ -52,6 +52,7 @@ class DeviceStateComposer {
   final Map<String, RegisteredDevice> _devices = {};
   final Map<String, DateTime> _lastSeen = {};
   final Map<String, DistanceEstimate> _estimates = {};
+  final Map<String, double> _rawRssi = {};
   final Map<String, DeviceVisibility> _visibility = {};
 
   Stream<Map<String, TrackedDeviceState>> get states => _controller.stream;
@@ -64,12 +65,14 @@ class DeviceStateComposer {
         _devices.remove(id);
         _lastSeen.remove(id);
         _estimates.remove(id);
+        _rawRssi.remove(id);
         _visibility.remove(id);
         _smoother.reset(id);
       } else if (!now.trackingEnabled && _devices[id]!.trackingEnabled) {
         // FR-7: toggled off — drop live state, keep registration.
         _lastSeen.remove(id);
         _estimates.remove(id);
+        _rawRssi.remove(id);
         _smoother.reset(id);
       }
     }
@@ -91,15 +94,19 @@ class DeviceStateComposer {
   void _onObservation(ScanObservation obs) {
     final device = _devices[obs.deviceId];
     if (device == null || !device.trackingEnabled) return; // FR-7
+    final prevSeen = _lastSeen[obs.deviceId];
+    if (prevSeen != null && obs.timestamp.isBefore(prevSeen)) return;
     final smoothed = _smoother.next(obs.deviceId, obs.rssi, obs.timestamp);
     _estimates[obs.deviceId] = _estimator.estimate(
       smoothedRssi: smoothed,
       // A calibrated reference at 1 m measured for this device beats the
       // advertised value, which varies by manufacturer and firmware.
       txPower:
-          device.calibratedRssiAt1m ?? resolveTxPower(obs.txPower, _config),
+          device.calibratedRssiAt1m ??
+          resolveTxPower(obs.txPower, _config, deviceType: device.type),
       environmentFactor: _config.environmentFactor,
     );
+    _rawRssi[obs.deviceId] = obs.rssi;
     _lastSeen[obs.deviceId] = obs.timestamp;
     _visibility[obs.deviceId] = DeviceVisibility.visible;
     _emit();
@@ -113,6 +120,8 @@ class DeviceStateComposer {
       if (seen != null && now.difference(seen) >= _config.staleAfter) {
         _visibility[id] = DeviceVisibility.notVisible; // FR-12
         _estimates.remove(id);
+        _rawRssi.remove(id);
+        _smoother.reset(id);
         changed = true;
       }
     }
@@ -127,6 +136,7 @@ class DeviceStateComposer {
           visibility: _visibility[d.id]!,
           estimate: _estimates[d.id],
           lastSeen: _lastSeen[d.id],
+          rawRssi: _rawRssi[d.id],
         ),
     });
   }

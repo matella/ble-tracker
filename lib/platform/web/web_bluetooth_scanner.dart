@@ -2,18 +2,20 @@ import 'dart:async';
 
 import '../../domain/interfaces.dart';
 import '../../domain/manual_pairing.dart';
+import '../../domain/permission_recoverable.dart';
 import '../../domain/scanner_state_machine.dart';
 import '../../domain/types.dart';
 import 'web_bluetooth_api.dart';
 
 /// Tier C: no advertisement scanning. Polls RSSI of manually-paired devices
 /// on each injected tick (>= 1 Hz in production wiring, FR-18).
-class WebBluetoothScanner implements BleScanner, ManualPairing {
+class WebBluetoothScanner
+    implements BleScanner, ManualPairing, PermissionRecoverable {
   WebBluetoothScanner({
     required WebBluetoothApi api,
     required Stream<DateTime> pollTicks,
   }) : _api = api {
-    _tickSub = pollTicks.listen(_onTick);
+    _tickSub = pollTicks.listen(_onTick, onError: _ignoreError);
   }
 
   final WebBluetoothApi _api;
@@ -23,6 +25,8 @@ class WebBluetoothScanner implements BleScanner, ManualPairing {
   late final StreamSubscription<DateTime> _tickSub;
   DateTime? _timestampOverride;
   bool _disposed = false;
+
+  void _ignoreError(Object error, StackTrace stackTrace) {}
 
   void _apply(ScannerEvent event) {
     final status = _machine.apply(event);
@@ -52,28 +56,51 @@ class WebBluetoothScanner implements BleScanner, ManualPairing {
     }
   }
 
+  @override
+  bool get isSupported => _api.isSupported;
+
   /// Tier C manual-discovery entry point (FR-3): invokes the browser's
   /// device chooser. Must be called from a user gesture.
   @override
-  Future<void> pairNewDevice() async {
+  Future<PairedDevice?> pairNewDevice() async {
+    if (!_api.isSupported) return null;
+    final id = await _api.requestDevice();
+    if (id == null) return null;
+    final name = await _api.deviceName(id);
+    return PairedDevice(id: id, name: name);
+  }
+
+  @override
+  Future<void> retryPermission(ScanProfile profile) async {
     if (!_api.isSupported) return;
-    await _api.requestDevice();
+    if (_machine.status != ScannerStatus.unauthorized) return;
+    _apply(ScannerEvent.permissionGranted);
+    _apply(ScannerEvent.start);
   }
 
   Future<void> _onTick(DateTime now) async {
     if (_disposed || _machine.status != ScannerStatus.scanning) return;
     for (final id in _api.pairedDeviceIds) {
-      final rssi = await _api.readRssi(id);
-      if (_disposed) return;
-      if (rssi == null) continue;
-      final name = await _api.deviceName(id);
-      if (_disposed) return;
-      _observations.add(ScanObservation(
-        deviceId: id,
-        rssi: rssi,
-        timestamp: _timestampOverride ?? now,
-        advertisedName: name,
-      ));
+      double? rssi;
+      String? name;
+      try {
+        rssi = await _api.readRssi(id);
+        if (_disposed || _machine.status != ScannerStatus.scanning) return;
+        if (rssi == null) continue;
+        name = await _api.deviceName(id);
+      } on Object catch (_) {
+        // Spec §5.1: observe() never errors.
+        continue;
+      }
+      if (_disposed || _machine.status != ScannerStatus.scanning) return;
+      _observations.add(
+        ScanObservation(
+          deviceId: id,
+          rssi: rssi,
+          timestamp: _timestampOverride ?? now,
+          advertisedName: name,
+        ),
+      );
     }
     _timestampOverride = null;
   }
@@ -82,16 +109,46 @@ class WebBluetoothScanner implements BleScanner, ManualPairing {
   Stream<ScanObservation> observe() => _observations.stream;
 
   @override
-  Stream<ScannerStatus> status() async* {
-    yield _machine.status;
-    yield* _statuses.stream;
+  Stream<ScannerStatus> status() {
+    late final StreamController<ScannerStatus> out;
+    StreamSubscription<ScannerStatus>? sub;
+    out = StreamController<ScannerStatus>(
+      sync: true,
+      onListen: () {
+        final initial = _machine.status;
+        var forwarded = false;
+        if (_disposed) {
+          scheduleMicrotask(() {
+            if (!out.isClosed) {
+              out.add(initial);
+              unawaited(out.close());
+            }
+          });
+          return;
+        }
+        sub = _statuses.stream.listen((s) {
+          forwarded = true;
+          out.add(s);
+        }, onDone: out.close);
+        scheduleMicrotask(() {
+          if (!forwarded && !out.isClosed) {
+            out.add(initial);
+          }
+        });
+      },
+      onCancel: () async {
+        await sub?.cancel();
+        await out.close();
+      },
+    );
+    return out.stream;
   }
 
   @override
   Future<void> start(ScanProfile profile) async {
     if (!_api.isSupported) {
       // Tier C belt-and-braces: unsupported surfaces as unauthorized (real
-      // UX handled by PlatformCapabilities-driven UI).
+      // UX handled by isBluetoothSupportedProvider / Tier C UI).
       if (_machine.status != ScannerStatus.unauthorized) {
         _apply(ScannerEvent.permissionRevoked);
       }

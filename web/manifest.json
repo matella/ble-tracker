@@ -1,11 +1,11 @@
 {
-    "name": "ble_tracker",
-    "short_name": "ble_tracker",
+    "name": "BLE Tracker",
+    "short_name": "BLE Tracker",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0A1410",
+    "theme_color": "#0A1410",
+    "description": "Multi-platform BLE proximity tracker with live radar visualization.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

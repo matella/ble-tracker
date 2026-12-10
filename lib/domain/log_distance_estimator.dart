@@ -1,14 +1,20 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
-
 import 'config.dart';
 import 'interfaces.dart';
 import 'types.dart';
 
-/// TxPower from advertisement when present, else per-config default (FR-9).
-double resolveTxPower(double? advertised, ProximityConfig config) =>
-    advertised ?? config.defaultTxPower;
+/// TxPower from advertisement when present, else per-device-type / config
+/// default (FR-9).
+double resolveTxPower(
+  double? advertised,
+  ProximityConfig config, {
+  DeviceType? deviceType,
+}) =>
+    advertised ??
+    (deviceType != null
+        ? config.defaultTxPowerFor(deviceType)
+        : config.defaultTxPower);
 
 /// Log-distance path loss model (FR-9): d = 10^((TxPower − RSSI) / (10·n)).
 class LogDistanceEstimator implements DistanceEstimator {
@@ -28,7 +34,6 @@ class LogDistanceEstimator implements DistanceEstimator {
     return DistanceEstimate(meters: meters, band: bandForMeters(meters));
   }
 
-  @visibleForTesting
   ProximityBand bandForMeters(double meters) {
     if (meters < _config.immediateMaxMeters) return ProximityBand.immediate;
     if (meters < _config.nearMaxMeters) return ProximityBand.near;

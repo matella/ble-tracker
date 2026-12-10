@@ -66,6 +66,7 @@ class PersistentDeviceRegistry implements DeviceRegistry {
         subscription = _controller.stream.listen(buffered.add);
         try {
           final snapshot = (await _load()).values.toList();
+          if (output.isClosed) return;
           if (buffered.isEmpty) {
             output.add(snapshot);
           } else {
@@ -74,6 +75,7 @@ class PersistentDeviceRegistry implements DeviceRegistry {
             buffered.forEach(output.add);
           }
         } catch (error, stackTrace) {
+          if (output.isClosed) return;
           output.addError(error, stackTrace);
         }
         // No await between draining the buffer and rewiring, so nothing

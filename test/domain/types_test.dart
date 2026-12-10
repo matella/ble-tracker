@@ -1,4 +1,5 @@
 import 'package:ble_tracker/domain/config.dart';
+import 'package:ble_tracker/domain/manual_pairing.dart';
 import 'package:ble_tracker/domain/types.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,11 +17,58 @@ void main() {
     expect(c.blipFadeOut, const Duration(seconds: 2));
   });
 
-  test('ProximityConfig rejects environment factor outside 2.0-4.0', () {
+  test('ProximityConfig validates all parameters', () {
     expect(() => ProximityConfig(environmentFactor: 1.9), throwsArgumentError);
     expect(() => ProximityConfig(environmentFactor: 4.1), throwsArgumentError);
     expect(ProximityConfig(environmentFactor: 2.0).environmentFactor, 2.0);
     expect(ProximityConfig(environmentFactor: 4.0).environmentFactor, 4.0);
+
+    expect(() => ProximityConfig(processNoise: 0), throwsArgumentError);
+    expect(() => ProximityConfig(measurementNoise: -1), throwsArgumentError);
+    expect(() => ProximityConfig(immediateMaxMeters: 0), throwsArgumentError);
+    expect(
+      () => ProximityConfig(immediateMaxMeters: 3.0, nearMaxMeters: 3.0),
+      throwsArgumentError,
+    );
+    expect(
+      () => ProximityConfig(nearMaxMeters: 10.0, midMaxMeters: 10.0),
+      throwsArgumentError,
+    );
+    expect(() => ProximityConfig(radarMinMeters: 0), throwsArgumentError);
+    expect(
+      () => ProximityConfig(radarMinMeters: 20.0, radarMaxMeters: 20.0),
+      throwsArgumentError,
+    );
+    expect(
+      () => ProximityConfig(staleAfter: Duration.zero),
+      throwsArgumentError,
+    );
+    expect(
+      () => ProximityConfig(blipFadeOut: Duration.zero),
+      throwsArgumentError,
+    );
+  });
+
+  test('ProximityConfig copyWith, equality, and per-type TxPower', () {
+    final base = ProximityConfig(
+      txPowerByDeviceType: const {DeviceType.headphones: -62.0},
+    );
+    expect(base.defaultTxPowerFor(DeviceType.headphones), -62.0);
+    expect(base.defaultTxPowerFor(DeviceType.tag), -59.0);
+
+    final copy = base.copyWith(environmentFactor: 3.1, defaultTxPower: -60.0);
+    expect(copy.environmentFactor, 3.1);
+    expect(copy.defaultTxPower, -60.0);
+    expect(copy, isNot(base));
+
+    final identical = base.copyWith();
+    expect(identical, base);
+    expect(identical.hashCode, base.hashCode);
+
+    const paired1 = PairedDevice(id: 'p1', name: 'Buds');
+    const paired2 = PairedDevice(id: 'p1', name: 'Buds');
+    expect(paired1, paired2);
+    expect(paired1.hashCode, paired2.hashCode);
   });
 
   test('RegisteredDevice JSON roundtrip', () {
@@ -110,9 +158,12 @@ void main() {
       expect(c.calibratedRssiAt1m, isNull);
     });
 
-    test('copyWith keeps the calibration', () {
-      final c = base.withCalibration(-61.5).copyWith(name: 'B');
+    test('copyWith keeps the calibration and can update type', () {
+      final c = base
+          .withCalibration(-61.5)
+          .copyWith(name: 'B', type: DeviceType.headphones);
       expect(c.name, 'B');
+      expect(c.type, DeviceType.headphones);
       expect(c.calibratedRssiAt1m, -61.5);
     });
   });

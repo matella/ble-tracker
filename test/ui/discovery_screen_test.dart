@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ble_tracker/domain/manual_pairing.dart';
 import 'package:ble_tracker/domain/types.dart';
 import 'package:ble_tracker/platform/fake_ble_scanner.dart';
 import 'package:ble_tracker/state/providers.dart';
@@ -82,4 +83,49 @@ void main() {
     await settle(tester);
     expect(find.text('Buds'), findsNothing);
   });
+
+  testWidgets('Tier C manual pair button registers paired device',
+      (tester) async {
+    final scanner = _PairableScanner(
+      const PairedDevice(id: 'web-d', name: 'Web Tag'),
+    );
+    final registry = RecordingRegistry([]);
+    final ticks = StreamController<DateTime>.broadcast();
+    addTearDown(ticks.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          deviceRegistryProvider.overrideWithValue(registry),
+          bleScannerProvider.overrideWithValue(scanner),
+          tickerProvider.overrideWithValue(ticks.stream),
+        ],
+        child: const MaterialApp(home: DiscoveryScreen()),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('discover-manual-pair-button')));
+    await tester.pump();
+    expect(
+      registry.calls,
+      contains((
+        'register',
+        const RegisteredDevice(
+          id: 'web-d',
+          name: 'Web Tag',
+          type: DeviceType.other,
+        ),
+      )),
+    );
+  });
+}
+
+class _PairableScanner extends FakeBleScanner implements ManualPairing {
+  _PairableScanner(this.paired);
+  final PairedDevice? paired;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<PairedDevice?> pairNewDevice() async => paired;
 }

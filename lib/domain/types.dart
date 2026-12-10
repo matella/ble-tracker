@@ -82,11 +82,15 @@ class RegisteredDevice {
   /// advertised or default TxPower for this device. Null when uncalibrated.
   final double? calibratedRssiAt1m;
 
-  RegisteredDevice copyWith({String? name, bool? trackingEnabled}) =>
+  RegisteredDevice copyWith({
+    String? name,
+    DeviceType? type,
+    bool? trackingEnabled,
+  }) =>
       RegisteredDevice(
         id: id,
         name: name ?? this.name,
-        type: type,
+        type: type ?? this.type,
         trackingEnabled: trackingEnabled ?? this.trackingEnabled,
         calibratedRssiAt1m: calibratedRssiAt1m,
       );
@@ -129,12 +133,14 @@ class TrackedDeviceState {
     required this.visibility,
     this.estimate,
     this.lastSeen,
+    this.rawRssi,
   });
 
   final RegisteredDevice device;
   final DeviceVisibility visibility;
   final DistanceEstimate? estimate;
   final DateTime? lastSeen;
+  final double? rawRssi;
 
   @override
   bool operator ==(Object other) =>
@@ -142,8 +148,10 @@ class TrackedDeviceState {
       other.device == device &&
       other.visibility == visibility &&
       other.estimate == estimate &&
-      other.lastSeen == lastSeen;
+      other.lastSeen == lastSeen &&
+      other.rawRssi == rawRssi;
 
   @override
-  int get hashCode => Object.hash(device, visibility, estimate, lastSeen);
+  int get hashCode =>
+      Object.hash(device, visibility, estimate, lastSeen, rawRssi);
 }

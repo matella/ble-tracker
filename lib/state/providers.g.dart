@@ -418,6 +418,112 @@ final class ManualPairingProvider
 
 String _$manualPairingHash() => r'e4c933489c1693f2f7d33b029545560d4e51504a';
 
+/// Optional permission-recovery entry point (NFR-6 / §5.4) so the status
+/// banner can re-attempt scanning after the user grants BLE permissions.
+
+@ProviderFor(permissionRecoverable)
+final permissionRecoverableProvider = PermissionRecoverableProvider._();
+
+/// Optional permission-recovery entry point (NFR-6 / §5.4) so the status
+/// banner can re-attempt scanning after the user grants BLE permissions.
+
+final class PermissionRecoverableProvider
+    extends
+        $FunctionalProvider<
+          PermissionRecoverable?,
+          PermissionRecoverable?,
+          PermissionRecoverable?
+        >
+    with $Provider<PermissionRecoverable?> {
+  /// Optional permission-recovery entry point (NFR-6 / §5.4) so the status
+  /// banner can re-attempt scanning after the user grants BLE permissions.
+  PermissionRecoverableProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'permissionRecoverableProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$permissionRecoverableHash();
+
+  @$internal
+  @override
+  $ProviderElement<PermissionRecoverable?> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  PermissionRecoverable? create(Ref ref) {
+    return permissionRecoverable(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(PermissionRecoverable? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<PermissionRecoverable?>(value),
+    );
+  }
+}
+
+String _$permissionRecoverableHash() =>
+    r'a2385256cc8974bfb7d70ba4108fc31c51cc26c7';
+
+/// Whether the running platform/browser supports Bluetooth (false on
+/// unsupported Tier C browsers such as Safari, spec §2 / §7.4).
+
+@ProviderFor(isBluetoothSupported)
+final isBluetoothSupportedProvider = IsBluetoothSupportedProvider._();
+
+/// Whether the running platform/browser supports Bluetooth (false on
+/// unsupported Tier C browsers such as Safari, spec §2 / §7.4).
+
+final class IsBluetoothSupportedProvider
+    extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether the running platform/browser supports Bluetooth (false on
+  /// unsupported Tier C browsers such as Safari, spec §2 / §7.4).
+  IsBluetoothSupportedProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'isBluetoothSupportedProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$isBluetoothSupportedHash();
+
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  bool create(Ref ref) {
+    return isBluetoothSupported(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$isBluetoothSupportedHash() =>
+    r'25d86b7c1764e8e25b73049694f029ec17b70b73';
+
 @ProviderFor(deviceRegistry)
 final deviceRegistryProvider = DeviceRegistryProvider._();
 
@@ -762,52 +868,6 @@ final class DeviceStatesProvider
 }
 
 String _$deviceStatesHash() => r'3ca3a09d98e14e5037453aaf5f10a371880dd0ef';
-
-/// FR-17: raw RSSI per device, for the device detail sheet.
-
-@ProviderFor(latestRssi)
-final latestRssiProvider = LatestRssiProvider._();
-
-/// FR-17: raw RSSI per device, for the device detail sheet.
-
-final class LatestRssiProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<Map<String, double>>,
-          Map<String, double>,
-          Stream<Map<String, double>>
-        >
-    with
-        $FutureModifier<Map<String, double>>,
-        $StreamProvider<Map<String, double>> {
-  /// FR-17: raw RSSI per device, for the device detail sheet.
-  LatestRssiProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'latestRssiProvider',
-        isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$latestRssiHash();
-
-  @$internal
-  @override
-  $StreamProviderElement<Map<String, double>> $createElement(
-    $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
-
-  @override
-  Stream<Map<String, double>> create(Ref ref) {
-    return latestRssi(ref);
-  }
-}
-
-String _$latestRssiHash() => r'811ce3f46abe8ec9d511d3694d7fe12206311029';
 
 /// FR-1: raw scan observations for the discovery screen (manual "track this
 /// device" flow), independent of registration status.

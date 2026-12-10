@@ -40,8 +40,12 @@ class MainActivity : FlutterActivity() {
                 val intent = Intent(this, BackgroundScanService::class.java)
                 when (call.method) {
                     "start" -> {
-                        startForegroundService(intent)
-                        result.success(null)
+                        try {
+                            startForegroundService(intent)
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("FGS_START_FAILED", e.message, null)
+                        }
                     }
                     "stop" -> {
                         stopService(intent)
